@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="id">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<title>Aplikasi SITTA - Sistem Bahan Ajar UT</title>
+		<link rel="stylesheet" href="assets/css/style.css" />
+	</head>
+	<body>
+		<div id="app">
+			<h1 style="text-align: center; color: var(--orange)">
+				SITTA - Universitas Terbuka
+			</h1>
+			<nav>
+				<button @click="tab='stok'" :class="{active: tab==='stok'}">
+					Stok Bahan Ajar
+				</button>
+				<button @click="tab='tracking'" :class="{active: tab==='tracking'}">
+					Tracking DO
+				</button>
+				<button @click="tab='order'" :class="{active: tab==='order'}">
+					Pemesanan Baru
+				</button>
+			</nav>
+
+			<div v-if="loading" style="text-align: center; color: white">
+				<h3>Mengambil Data...</h3>
+			</div>
+
+			<main v-else>
+				<section v-show="tab === 'stok'">
+					<ba-stock-table
+						:initial-data="stok"
+						:upbjj-list="upbjjList"
+						:kategori-list="kategoriList">
+					</ba-stock-table>
+				</section>
+
+				<section v-show="tab === 'tracking'">
+					<do-tracking :data-tracking="tracking"></do-tracking>
+				</section>
+
+				<section v-show="tab === 'order'">
+					<order-form
+						:paket-list="paket"
+						:ekspedisi-list="pengirimanList"
+						:tracking-data="tracking"
+						@save-order="handleNewOrder">
+					</order-form>
+				</section>
+			</main>
+		</div>
+
+		<template id="tpl-badge">
+			<span class="badge" :class="statusClass">
+				{{ icon }} {{ statusText }}
+			</span>
+		</template>
+
+		<template id="tpl-modal">
+			<div class="modal-mask" v-if="show" @click.self="close">
+				<div class="modal-container">
+					<h3 style="color: var(--orange)">Konfirmasi</h3>
+					<slot>Apakah Anda yakin ingin menghapus data ini?</slot>
+					<div class="modal-buttons">
+						<button class="btn-secondary" @click="close">Batal</button>
+						<button class="btn-danger" @click="confirm">Hapus</button>
+					</div>
+				</div>
+			</div>
+		</template>
+
+		<template id="tpl-stock">
+			<div>
+				<div
+					style="
+						display: flex;
+						justify-content: space-between;
+						align-items: center;
+					">
+					<h2>Daftar Stok Bahan Ajar</h2>
+					<button
+						@click="resetFilter"
+						style="background: #555; font-size: 0.8rem">
+						Reset Filter
+					</button>
+				</div>
+
+				<div class="controls">
+					<input
+						type="text"
+						v-model="searchQuery"
+						placeholder="🔍 Cari Judul / Kode..."
+						style="flex: 2" />
+
+					<select v-model="filterUpbjj" style="flex: 1">
+						<option value="">-- Semua UPBJJ --</option>
+						<option v-for="u in upbjjList" :value="u">{{ u }}</option>
+					</select>
+
+					<select v-if="filterUpbjj" v-model="filterKategori" style="flex: 1">
+						<option value="">-- Semua Kategori --</option>
+						<option v-for="k in kategoriList" :value="k">{{ k }}</option>
+					</select>
+
+					<label
+						style="
+							display: flex;
+							align-items: center;
+							gap: 5px;
+							cursor: pointer;
+						">
+						<input
+							type="checkbox"
+							v-model="filterWarning"
+							style="width: auto" />
+						Stok Kritis
+					</label>
+
+					<select v-model="sortBy" style="flex: 1; border-color: var(--yellow)">
+						<option value="judul">Urut: Judul A-Z</option>
+						<option value="harga">Urut: Harga</option>
+						<option value="qty">Urut: Stok Sedikit</option>
+					</select>
+				</div>
+
+				<div style="overflow-x: auto">
+					<table>
+						<thead>
+							<tr>
+								<th>Kode</th>
+								<th>Judul Mata Kuliah</th>
+								<th>Kategori</th>
+								<th>UPBJJ</th>
+								<th>Rak</th>
+								<th>Harga</th>
+								<th>Stok</th>
+								<th>Status</th>
+								<th>Aksi</th>
+							</tr>
+						</thead>
+						<tbody>
+							<tr v-for="(item, index) in filteredStock" :key="index">
+								<td>{{ item.kode }}</td>
+								<td style="font-weight: bold; color: var(--yellow)">
+									{{ item.judul }}
+								</td>
+								<td>{{ item.kategori }}</td>
+								<td>{{ item.upbjj }}</td>
+								<td>{{ item.lokasiRak }}</td>
+								<td>{{ item.harga | currency }}</td>
+								<td>{{ item.qty }} buah</td>
+								<td>
+									<div class="tooltip-container">
+										<status-badge
+											:qty="item.qty"
+											:safety="item.safety"></status-badge>
+										<span class="tooltip-text" v-html="item.catatanHTML"></span>
+									</div>
+								</td>
+								<td>
+									<button
+										style="padding: 5px 10px; background: var(--accent)"
+										@click="editItem(item)">
+										✏️
+									</button>
+									<button
+										style="padding: 5px 10px; background: var(--danger)"
+										@click="confirmDelete(item.kode)">
+										🗑️
+									</button>
+								</td>
+							</tr>
+						</tbody>
+					</table>
+				</div>
+
+				<div
+					ref="formInput"
+					style="
+						margin-top: 30px;
+						background: rgba(0, 0, 0, 0.2);
+						padding: 20px;
+						border-radius: 10px;
+						border: 1px solid var(--accent);
+					">
+					<h3 class="text-orange">
+						{{ isEditing ? 'Edit Data' : 'Tambah Data Baru' }}
+					</h3>
+					<div class="controls">
+						<input
+							v-model="formData.kode"
+							placeholder="Kode MK"
+							:disabled="isEditing"
+							style="flex: 1" />
+						<input
+							v-model="formData.judul"
+							placeholder="Judul MK"
+							style="flex: 2"
+							@keyup.enter="saveData" />
+						<select v-model="formData.kategori" style="flex: 1">
+							<option v-for="k in kategoriList" :value="k">{{ k }}</option>
+						</select>
+					</div>
+					<div class="controls">
+						<select v-model="formData.upbjj" style="flex: 1">
+							<option v-for="u in upbjjList" :value="u">{{ u }}</option>
+						</select>
+						<input
+							v-model="formData.lokasiRak"
+							placeholder="Lokasi Rak"
+							style="flex: 1" />
+						<input
+							type="number"
+							v-model.number="formData.harga"
+							placeholder="Harga"
+							style="flex: 1" />
+						<input
+							type="number"
+							v-model.number="formData.qty"
+							placeholder="Stok"
+							style="flex: 1" />
+						<input
+							type="number"
+							v-model.number="formData.safety"
+							placeholder="Safety Stock"
+							style="flex: 1" />
+					</div>
+					<input
+						v-model="formData.catatanHTML"
+						placeholder="Catatan (HTML allowed, ex: <b>Penting</b>)"
+						style="width: 100%" />
+
+					<div style="margin-top: 10px">
+						<button @click="saveData">
+							{{ isEditing ? 'Update Data' : 'Simpan Data' }} (Enter)
+						</button>
+						<button
+							v-if="isEditing"
+							@click="resetForm"
+							style="background: #555">
+							Batal
+						</button>
+					</div>
+				</div>
+
+				<app-modal
+					:show="showModal"
+					@close="showModal=false"
+					@confirm="executeDelete">
+					<p>Yakin ingin menghapus <b>{{ itemToDelete }}</b>?</p>
+				</app-modal>
+			</div>
+		</template>
+
+		<template id="tpl-tracking">
+			<div>
+				<h2>Lacak Pengiriman (DO)</h2>
+				<p>Cari berdasarkan Nomor DO atau NIM.</p>
+
+				<div class="form-group">
+					<input
+						type="text"
+						v-model="keyword"
+						placeholder="Ketik No DO atau NIM lalu tekan ENTER..."
+						style="padding: 15px; font-size: 1.2em"
+						@keyup.enter="searchDO"
+						@keyup.esc="clearSearch" />
+					<small style="color: var(--text-dim)"
+						>Tekan <b>Enter</b> untuk cari, <b>Esc</b> untuk reset.</small
+					>
+				</div>
+
+				<div v-if="message" style="color: var(--danger); font-weight: bold">
+					{{ message }}
+				</div>
+
+				<div
+					v-if="searchResult"
+					style="
+						background: rgba(255, 255, 255, 0.05);
+						padding: 20px;
+						border-radius: 10px;
+						margin-top: 20px;
+					">
+					<h3 class="text-orange">
+						Detail Pengiriman: {{ searchResult.noDO }}
+					</h3>
+					<p><b>Nama:</b> {{ searchResult.nama }} ({{ searchResult.nim }})</p>
+					<p>
+						<b>Ekspedisi:</b> {{ searchResult.ekspedisi }} | <b>Paket:</b> {{
+						searchResult.paket }}
+					</p>
+					<p>
+						<b>Status Terkini:</b>
+						<span class="badge badge-safe">{{ searchResult.status }}</span>
+					</p>
+
+					<hr style="border-color: var(--accent)" />
+					<h4>Riwayat Perjalanan:</h4>
+					<ul style="list-style: none; padding: 0">
+						<li
+							v-for="log in searchResult.perjalanan"
+							style="
+								margin-bottom: 10px;
+								border-left: 2px solid var(--yellow);
+								padding-left: 10px;
+							">
+							<small style="color: var(--yellow)">{{ log.waktu }}</small><br />
+							{{ log.keterangan }}
+						</li>
+					</ul>
+				</div>
+			</div>
+		</template>
+
+		<template id="tpl-order">
+			<div>
+				<h2>Buat Pemesanan Baru</h2>
+				<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px">
+					<div>
+						<div class="form-group">
+							<label>NIM Mahasiswa</label>
+							<input v-model="form.nim" type="number" />
+						</div>
+						<div class="form-group">
+							<label>Nama Mahasiswa</label>
+							<input v-model="form.nama" />
+						</div>
+						<div class="form-group">
+							<label>Pilih Paket Bahan Ajar</label>
+							<select v-model="form.paketKode">
+								<option disabled value="">-- Pilih Paket --</option>
+								<option v-for="p in paketList" :value="p.kode">
+									{{ p.kode }} - {{ p.nama }}
+								</option>
+							</select>
+							<div
+								v-if="selectedPaketDetail"
+								style="font-size: 0.9em; color: var(--yellow); margin-top: 5px">
+								Isi Paket: {{ selectedPaketDetail.isi.join(', ') }}
+							</div>
+						</div>
+						<div class="form-group">
+							<label>Ekspedisi</label>
+							<select v-model="form.ekspedisi">
+								<option v-for="e in ekspedisiList" :value="e.kode">
+									{{ e.nama }}
+								</option>
+							</select>
+						</div>
+						<div class="form-group">
+							<label>Tanggal Kirim</label>
+							<input type="date" v-model="form.tanggalKirim" />
+						</div>
+					</div>
+
+					<div
+						style="
+							background: rgba(0, 0, 0, 0.3);
+							padding: 20px;
+							border-radius: 10px;
+							height: fit-content;
+						">
+						<h3 class="text-orange">Ringkasan Pesanan</h3>
+						<p><b>NIM:</b> {{ form.nim || '-' }}</p>
+						<p><b>Nama:</b> {{ form.nama || '-' }}</p>
+						<hr style="border-color: var(--accent)" />
+						<p style="font-size: 1.5em; text-align: right">
+							Total:
+							<b style="color: var(--success)">{{ totalHarga | currency }}</b>
+						</p>
+						<button
+							@click="submitOrder"
+							style="width: 100%; background: var(--orange); font-size: 1.1em">
+							Proses Pesanan (Enter)
+						</button>
+					</div>
+				</div>
+			</div>
+		</template>
+
+		<script src="https://cdn.jsdelivr.net/npm/vue@2/dist/vue.js"></script>
+		<script src="js/services/api.js"></script>
+		<script src="js/components/status-badge.js"></script>
+		<script src="js/components/app-modal.js"></script>
+		<script src="js/components/stock-table.js"></script>
+		<script src="js/components/do-tracking.js"></script>
+		<script src="js/components/order-form.js"></script>
+		<script src="js/app.js"></script>
+	</body>
+</html>
